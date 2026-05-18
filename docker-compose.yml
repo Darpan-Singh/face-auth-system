@@ -1,0 +1,64 @@
+version: "3.9"
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: faceauth_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: faceauth
+      POSTGRES_USER: faceauth
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-faceauth_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U faceauth -d faceauth"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: faceauth_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://faceauth:${DB_PASSWORD:-faceauth_dev}@db:5432/faceauth
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production-min-32-chars}
+      CORS_ORIGINS: '["http://localhost:5173","http://localhost:80","http://frontend"]'
+      ENV: ${ENV:-development}
+      DEBUG: ${DEBUG:-false}
+      FACE_SIMILARITY_THRESHOLD: ${FACE_SIMILARITY_THRESHOLD:-0.45}
+    ports:
+      - "8000:8000"
+    volumes:
+      - insightface_models:/root/.insightface   # cache downloaded models
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s   # allow time for model download on first run
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: faceauth_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+
+volumes:
+  pgdata:
+  insightface_models:
